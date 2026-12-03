@@ -627,11 +627,14 @@ function carregarComparativo(){
 }
 function ritmo(v){var h=hojeBR(),d=Number(h.slice(8,10)),tot=new Date(Number(h.slice(0,4)),Number(h.slice(5,7)),0).getDate();return {dia:d,dias:tot,proj:d?Math.round(v/d*tot):0};}
 function metaLinha(nome,v,meta,fmt){
-  var p=ritmo(v),pc=meta?Math.min(100,Math.round(v*100/meta)):0,ok=p.proj>=meta,quase=p.proj>=meta*.9;
+  var p=ritmo(v),pc=meta?Math.min(100,Math.round(v*100/meta)):0,falta=Math.max(0,meta-v),cedo=p.dia<10,ok=v>=meta||(!cedo&&p.proj>=meta),quase=!cedo&&p.proj>=meta*.9;
+  var cls=v>=meta?'t-ok':cedo?'muted':ok?'t-ok':quase?'t-warn':'t-bad';
+  var txt=v>=meta?'Meta batida! Já passou '+fmt(Math.round(v-meta))+' da meta.':
+    'Até agora: <b>'+fmt(Math.round(v))+'</b> ('+pc+'% da meta). Faltam <b>'+fmt(Math.round(falta))+'</b> até o fim do mês.'+
+    (cedo?' A projeção aparece a partir do dia 10: no começo do mês ela engana.':' No ritmo de hoje (dia '+p.dia+' de '+p.dias+'), o mês fecha perto de <b>'+fmt(Math.round(p.proj))+'</b>'+(p.proj>=meta?', acima da meta.':', abaixo da meta.'));
   return '<div class="metal"><div class="row between"><b>'+nome+'</b><span class="num">'+fmt(v)+' de '+fmt(meta)+'</span></div>'+
-    '<div class="track"><div class="fill '+(ok?'g-ok':quase?'g-warn':'g-bad')+'" style="width:'+pc+'%"></div></div>'+
-    '<p class="small '+(ok?'t-ok':quase?'t-warn':'t-bad')+'" style="margin:0">No ritmo de hoje (dia '+p.dia+' de '+p.dias+'), o mês fecha em <b>'+fmt(Math.round(p.proj))+'</b>'+
-    (ok?': dentro da meta.':': faltam '+fmt(Math.max(0,Math.round(meta-p.proj)))+' para a meta.')+'</p></div>';
+    '<div class="track"><div class="fill '+(v>=meta||ok?'g-ok':cedo||quase?'g-warn':'g-bad')+'" style="width:'+pc+'%"></div></div>'+
+    '<p class="small '+cls+'" style="margin:0">'+txt+'</p></div>';
 }
 function inicioMetas(r){
   var M=S.metas;if(M===undefined||M.erro)return '';
