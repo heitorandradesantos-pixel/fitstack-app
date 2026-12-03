@@ -788,9 +788,14 @@ function carregarEvoDados(){
     var o={};(r.data||[]).forEach(function(x){o[x.chave]=x.dados;o['_'+x.chave]=x.atualizado_em;});S.evoDados=o;
     if(S.tab==='painel'||S.tab==='contatos'||S.tab==='inicio')render();});
 }
+// Depois de chamado, o aluno sai da lista de todo mundo (de qualquer turno) por alguns dias, conforme a lista
+var CONT_PAUSA={lead:2,sumido:5,inad:3,renovacao:3,aniversario:1,cancelado:7,risco:7,alerta:1};
+function contAtivo(L,c){if(!c)return null;var dias=CONT_PAUSA[L]||1;
+  var desde=new Date(Date.now()-3*3600e3-(dias-1)*864e5).toISOString().slice(0,10);return c.dia>=desde?c:null;}
 function carregarContatos(){
-  sb.from('evo_contatos').select('id,lista,id_aluno,por,por_nome,quando').eq('academia_id',S.atual.academia_id).eq('dia',hojeBR()).then(function(r){
-    var m={};(r.data||[]).forEach(function(x){m[x.lista+':'+x.id_aluno]=x;});S.evoCont=m;S.evoContLista=r.data||[];
+  var d7=new Date(Date.now()-3*3600e3-7*864e5).toISOString().slice(0,10);
+  sb.from('evo_contatos').select('id,lista,id_aluno,por,por_nome,quando,dia').eq('academia_id',S.atual.academia_id).gte('dia',d7).order('quando',{ascending:true}).limit(3000).then(function(r){
+    var m={},hj=hojeBR();(r.data||[]).forEach(function(x){m[x.lista+':'+x.id_aluno]=x;});S.evoCont=m;S.evoContLista=(r.data||[]).filter(function(x){return x.dia===hj;});
     if(S.tab==='painel'||S.tab==='contatos')render();});
   var d3=new Date(Date.now()-3*864e5).toISOString();
   sb.from('evo_eventos').select('id,tipo,id_aluno,nome,tel,valor,recebido_em').eq('academia_id',S.atual.academia_id).gte('recebido_em',d3).order('recebido_em',{ascending:false}).limit(300).then(function(r){
@@ -1022,7 +1027,7 @@ function painelResultados(R){
 function itensDe(lista){
   var D=S.evoDados||{},f=S.filtro||'';
   if(lista==='risco'){var rs=(D.risco||{}).itens||[];if(f==='todos')return rs;var C0=S.evoCont||{};
-    return rs.filter(function(x){return !x.chamadoRecente||C0['risco:'+x.id];}).slice(0,20);}
+    return rs.filter(function(x){return !x.chamadoRecente||contAtivo('risco',C0['risco:'+x.id]);}).slice(0,20);}
   if(lista==='alerta')return S.evoEventos||[];
   if(lista==='aniversario')return ((D.aniversariantes||{}).itens||[]).filter(function(x){return f==='semana'?x.em>0:x.em===0;});
   if(lista==='sumido')return ((D.sumidos||{}).itens||[]).filter(function(x){
@@ -1101,18 +1106,18 @@ function telaContatos(){
   if(FILTROS[L])h+='<div class="pills">'+FILTROS[L].map(function(f){var f0=S.filtro;S.filtro=f[0];var n=itensDe(L).length;S.filtro=f0;
     return '<button data-filtro="'+f[0]+'" aria-pressed="'+((S.filtro||'')===f[0])+'">'+f[1]+' <b>'+n+'</b></button>';}).join('')+'</div>';
   var itens=itensDe(L),C=S.evoCont||{};
-  var pend=itens.filter(function(x){return !C[L+':'+x.id];}),feitosL=itens.filter(function(x){return C[L+':'+x.id];});
+  var pend=itens.filter(function(x){return !contAtivo(L,C[L+':'+x.id]);}),feitosL=itens.filter(function(x){return contAtivo(L,C[L+':'+x.id]);});
   var ord=pend.concat(feitosL),lim=S.mostrar||40;
   h+='<section class="panel">';
   if(L==='risco'&&(S.filtro||'')==='')h+='<p class="small" style="margin:0 0 8px">Os 20 alunos com maior chance de cancelar, juntando dias sem treinar, mensalidade atrasada, plano vencendo e tempo de casa. Quem já foi chamado nos últimos 7 dias não aparece aqui.</p>';
   if(L==='alerta')h+='<p class="small" style="margin:0 0 8px">Avisos que o EVO manda na hora (cartão recusado, boleto vencido, etc.), dos últimos 3 dias.'+(isAdmin()?' Para ligar, veja Integrações.':'')+'</p>';
   if(!itens.length)h+='<p class="muted" style="margin:0">'+(L==='alerta'?'Nenhum alerta nos últimos 3 dias.':'Ninguém nesta lista hoje. 👏')+'</p>';
   else{
-    h+='<p class="small muted" style="margin:0 0 6px">'+pend.length+' para chamar · '+feitosL.length+' já chamado'+(feitosL.length===1?'':'s')+' hoje</p><div class="lst">';
-    h+=ord.slice(0,lim).map(function(x){var c=C[L+':'+x.id],k=L+':'+x.id;
+    h+='<p class="small muted" style="margin:0 0 6px">'+pend.length+' para chamar · '+feitosL.length+' já chamado'+(feitosL.length===1?'':'s')+((CONT_PAUSA[L]||1)>1?' nos últimos '+CONT_PAUSA[L]+' dias (voltam depois disso, se ainda estiverem na lista)':' hoje')+'</p><div class="lst">';
+    h+=ord.slice(0,lim).map(function(x){var c=contAtivo(L,C[L+':'+x.id]),k=L+':'+x.id;
       var rz=(S.evoRes||{})[String(x.membro||x.id)],selo=rz?' <span class="chip ok">✓ '+({voltou:'Voltou',pagou:'Pagou',renovou:'Renovou'}[rz.resultado]||rz.resultado)+' '+dBR(rz.resultado_em)+(rz.resultado_valor?' · '+brl(rz.resultado_valor):'')+'</span>':'';
       return '<div class="it'+(c?' feito':'')+'"><div><div class="n">'+esc(x.nome)+selo+'</div><div class="dt">'+esc(detalhe(L,x))+'</div></div><div class="acts">'+
-        (c?'<span class="feitoTag">✓ '+esc((c.por_nome||'').split(' ')[0])+' às '+new Date(c.quando).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})+'</span>'+
+        (c?'<span class="feitoTag">✓ '+esc((c.por_nome||'').split(' ')[0])+(c.dia&&c.dia!==hojeBR()?' em '+dBR(c.dia).slice(0,5):'')+' às '+new Date(c.quando).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})+'</span>'+
           (c.por===S.sess.user.id||isAdmin()?'<button class="btn ghost sm" data-desfaz="'+c.id+'">Desfazer</button>':''):'')+
         (x.tel?'<button class="zap" data-zap="'+esc(k)+'">WhatsApp</button>':'<button class="zap" disabled title="Sem celular no EVO">Sem celular</button>')+
         (!c?'<button class="btn ghost sm" data-chamei="'+esc(k)+'">Chamei</button>':'')+'</div></div>';}).join('');
@@ -1128,8 +1133,8 @@ function achar(k){var i=k.indexOf(':'),L=k.slice(0,i),id=k.slice(i+1),x=null;
   arrLista(L).forEach(function(y){if(String(y.id)===id)x=y;});return {L:L,x:x};}
 setInterval(function(){if(S.atual&&S.tab==='contatos'&&!document.hidden)carregarContatos();},30000);
 function marcar(k){var a=achar(k);if(!a.x)return;
-  if((S.evoCont||{})[k])return;
-  var tmp={id:'tmp',lista:a.L,id_aluno:String(a.x.id),por:S.sess.user.id,por_nome:(S.sess.user.user_metadata&&S.sess.user.user_metadata.nome)||'Você',quando:new Date().toISOString()};
+  if(contAtivo(a.L,(S.evoCont||{})[k]))return;
+  var tmp={id:'tmp',lista:a.L,id_aluno:String(a.x.id),por:S.sess.user.id,por_nome:(S.sess.user.user_metadata&&S.sess.user.user_metadata.nome)||'Você',quando:new Date().toISOString(),dia:hojeBR()};
   S.evoCont[k]=tmp;S.evoContLista=(S.evoContLista||[]).concat([tmp]);render();
   var x=a.x,info={membro:String(x.membro||x.id)};['valor','fim','dias','ativo','score','tipo'].forEach(function(k){if(x[k]!==undefined&&x[k]!==null)info[k]=x[k];});
   sb.from('evo_contatos').insert({academia_id:S.atual.academia_id,lista:a.L,id_aluno:String(a.x.id),nome:a.x.nome,info:info}).then(function(r){

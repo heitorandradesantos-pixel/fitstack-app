@@ -145,6 +145,39 @@ function origemDe(m: any): "direto" | "wellhub" | "totalpass" | "gurupass" | "ou
 const origemPlano = (nome: string) => /wellhub|gympass/i.test(nome) ? "wellhub" : /total ?pass/i.test(nome) ? "totalpass" : /guru ?pass/i.test(nome) ? "gurupass" : nome && !CORTESIA.test(nome) ? "direto" : "outro";
 const conta = (l: string[]) => l.reduce((o: Record<string, number>, k) => { o[k] = (o[k] || 0) + 1; return o; }, {});
 
+// ---------- leads ----------
+async function buscarLeads(cfg: Cfg, hoje: string) {
+  const ini30 = ymd(new Date(Date.parse(hoje) - 30 * DIA)), iniMes = hoje.slice(0, 8) + "01";
+  const pr = await todas(cfg, "/api/v1/prospects", { registerDateStart: ini30 < iniMes ? ini30 : iniMes, registerDateEnd: hoje }, 30);
+  return pr.itens.map((p: any) => ({
+    id: p.idProspect, nome: [p.firstName, p.lastName].filter(Boolean).join(" ") || "Sem nome",
+    tel: telDe({ contacts: [{ contactType: "Celular", description: p.cellphone || "" }] }),
+    dia: soData(p.registerDate), convertido: !!(p.conversionDate || p.idMember),
+    canal: p.mktChannel || "", temperatura: p.temperature || "", etapa: p.currentStep || "", por: p.employeeRegisterName || "",
+  })).sort((a: any, b: any) => String(b.dia).localeCompare(String(a.dia)));
+}
+// Atualização leve só dos leads, de hora em hora durante o dia (1 ou 2 consultas por academia)
+async function atualizarLeads(cfg: Cfg) {
+  const hoje = ymd(agoraBR()), iniMes = hoje.slice(0, 8) + "01", a = cfg.academia_id;
+  const novos = await buscarLeads(cfg, hoje);
+  const { data: velhos } = await db.from("evo_dados").select("chave, dados").eq("academia_id", a).in("chave", ["leads", "resumo"]);
+  const ant = (velhos || []).find((x: any) => x.chave === "leads")?.dados?.itens || [];
+  const conv = new Set(ant.filter((l: any) => l.convertido).map((l: any) => String(l.id)));
+  const itens = novos.map((l: any) => ({ ...l, convertido: l.convertido || conv.has(String(l.id)) }));
+  const agora = new Date().toISOString();
+  const linhas: any[] = [{ academia_id: a, chave: "leads", dados: { dia: hoje, itens }, atualizado_em: agora }];
+  const res = (velhos || []).find((x: any) => x.chave === "resumo")?.dados;
+  if (res) {
+    const doMes = itens.filter((l: any) => String(l.dia || "") >= iniMes);
+    linhas.push({ academia_id: a, chave: "resumo", atualizado_em: agora, dados: { ...res, leadsMes: doMes.length,
+      canais: Object.entries(doMes.reduce((o: Record<string, number>, l: any) => { const k = l.canal || "Não informado"; o[k] = (o[k] || 0) + 1; return o; }, {}))
+        .sort((x: any, y: any) => y[1] - x[1]).slice(0, 8) } });
+  }
+  const { error } = await db.from("evo_dados").upsert(linhas);
+  if (error) throw new Error("Não deu para gravar os leads: " + error.message);
+  return { leads: itens.length, doMes: itens.filter((l: any) => String(l.dia || "") >= iniMes).length };
+}
+
 // ---------- a busca ----------
 async function sincronizar(cfg: Cfg) {
   const hoje = ymd(agoraBR());
@@ -249,17 +282,10 @@ async function sincronizar(cfg: Cfg) {
       plano: c.nameMembership || "", motivo: String(c.reasonCancellation || "").replace(/inadimpl\?ncia/i, "inadimplência").replace(/\uFFFD/g, ""), valor: Number(c.saleValue) || 0, ativo: !!m };
   }).sort((a, b) => String(b.dia).localeCompare(String(a.dia)));
 
-  // 4) Leads / visitas do mês
+  // 4) Leads: últimos 30 dias (a lista não zera na virada do mês); o "leads no mês" conta só os do mês
   let leads: any[] = [];
-  try {
-    const pr = await todas(cfg, "/api/v1/prospects", { registerDateStart: iniMes, registerDateEnd: hoje }, 20);
-    leads = pr.itens.map((p) => ({
-      id: p.idProspect, nome: [p.firstName, p.lastName].filter(Boolean).join(" ") || "Sem nome",
-      tel: telDe({ contacts: [{ contactType: "Celular", description: p.cellphone || "" }] }),
-      dia: soData(p.registerDate), convertido: !!(p.conversionDate || p.idMember),
-      canal: p.mktChannel || "", temperatura: p.temperature || "", etapa: p.currentStep || "", por: p.employeeRegisterName || "",
-    })).sort((a, b) => String(b.dia).localeCompare(String(a.dia)));
-  } catch (_e) { avisos.push("Não deu para ler os leads do EVO."); }
+  try { leads = await buscarLeads(cfg, hoje); }
+  catch (_e) { avisos.push("Não deu para ler os leads do EVO."); }
   // O EVO nem sempre marca o lead que virou aluno: cruza com os alunos ativos por telefone e por nome completo
   try {
     const soNum = (t: any) => String(t || "").replace(/\D/g, "").slice(-11);
@@ -288,9 +314,9 @@ async function sincronizar(cfg: Cfg) {
     canceladosValor: Math.round(cancelados.reduce((s, x) => s + x.valor, 0) * 100) / 100,
     motivos: Object.entries(cancelados.reduce((o: Record<string, number>, c) => { const k = c.motivo || "Sem motivo"; o[k] = (o[k] || 0) + 1; return o; }, {}))
       .sort((a, b) => b[1] - a[1]).slice(0, 8),
-    canais: Object.entries(leads.reduce((o: Record<string, number>, l) => { const k = l.canal || "Não informado"; o[k] = (o[k] || 0) + 1; return o; }, {}))
+    canais: Object.entries(leads.filter((l) => String(l.dia || "") >= iniMes).reduce((o: Record<string, number>, l) => { const k = l.canal || "Não informado"; o[k] = (o[k] || 0) + 1; return o; }, {}))
       .sort((a, b) => b[1] - a[1]).slice(0, 8),
-    leadsMes: leads.length,
+    leadsMes: leads.filter((l) => String(l.dia || "") >= iniMes).length,
     origem: {
       ativos: conta(ativos.map((m: any) => m._org)),
       sumidos: conta(sumidos.filter((x) => x.dias !== null).map((x) => x.org)),
@@ -573,6 +599,10 @@ Deno.serve(async (req) => {
       if (!data || data.valor !== cron) return resp({ erro: "Não autorizado." }, 401);
       // Uma academia por chamada (o limite do EVO é por conta, e várias unidades podem dividir a mesma conta).
       // O agendamento chama várias vezes de madrugada; cada vez pega quem está há mais tempo sem atualizar.
+      if (body.modo === "leads") {
+        const { data: ints } = await db.from("integracoes_evo").select("academia_id");
+        alvos = (ints || []).map((x: any) => x.academia_id);
+      }
       const fin = body.modo === "fin";
       const { data: lista } = await db.from("integracoes_evo").select("academia_id, ultima_sync, ultima_tentativa, ultima_tentativa_fin");
       const { data: meio } = fin ? { data: [] as any[] } : await db.from("evo_cache").select("academia_id").eq("dia", ymd(agoraBR()));
@@ -585,12 +615,14 @@ Deno.serve(async (req) => {
         .sort((a: any, b: any) => (pela.has(b.academia_id) ? 1 : 0) - (pela.has(a.academia_id) ? 1 : 0) ||
           String((fin ? finEm[a.academia_id] : a.ultima_sync) || "").localeCompare(String((fin ? finEm[b.academia_id] : b.ultima_sync) || "")));
       // Uma busca por vez: se outra unidade começou há menos de 3 minutos e ainda não terminou, espera a próxima chamada (2 min depois)
+      if (body.modo === "leads") { /* segue direto para o laço abaixo */ } else {
       const rodando = (lista || []).some((x: any) => { const t = fin ? x.ultima_tentativa_fin : x.ultima_tentativa;
         return t && !velho(t, 3 / 60) && (fin ? velho(finEm[x.academia_id], 3 / 60) : (!x.ultima_sync || Date.parse(x.ultima_sync) < Date.parse(t))); });
       if (rodando) return resp({ resultado: [], ocupado: true });
       if (!cand.length) return resp({ resultado: [], nada: true });
       alvos = [cand[0].academia_id];
       await db.from("integracoes_evo").update(fin ? { ultima_tentativa_fin: new Date().toISOString() } : { ultima_tentativa: new Date().toISOString() }).eq("academia_id", alvos[0]);
+      }
     } else {
       const auth = req.headers.get("Authorization") || "";
       if (!body.academia_id) return resp({ erro: "Academia não informada." }, 400);
@@ -603,13 +635,14 @@ Deno.serve(async (req) => {
     for (const a of alvos) {
       const { data: c } = await db.from("integracoes_evo").select("dns, token, ultima_sync").eq("academia_id", a).maybeSingle();
       if (!c) { saida.push({ academia_id: a, erro: "Chave do EVO não cadastrada." }); continue; }
-      if (!cron && !String(body.modo || "").startsWith("diag") && body.modo !== "fin" && c.ultima_sync && Date.now() - Date.parse(c.ultima_sync) < 30 * 60000) {
+      if (!cron && !String(body.modo || "").startsWith("diag") && body.modo !== "fin" && body.modo !== "leads" && c.ultima_sync && Date.now() - Date.parse(c.ultima_sync) < 30 * 60000) {
         saida.push({ academia_id: a, erro: "Os dados foram atualizados há menos de 30 minutos. Para economizar as consultas do EVO, espere um pouco." }); continue;
       }
       const cfg: Cfg = { academia_id: a, dns: c.dns, token: c.token, calls: 0 };
       try {
         if (body.modo === "diag") { saida.push({ academia_id: a, diag: await diagnostico(cfg) }); continue; }
         if (body.modo === "diag-fin") { saida.push({ academia_id: a, diag: await sondar(cfg, body.sonda) }); continue; }
+        if (body.modo === "leads") { const l = await atualizarLeads(cfg); saida.push({ academia_id: a, ok: true, ...l, consultas: cfg.calls }); continue; }
         if (body.modo === "fin") { const f = await sincronizarFinanceiro(cfg); saida.push({ academia_id: a, ok: true, financeiro: f, consultas: cfg.calls }); continue; }
         T0.v = Date.now();
         let r;
