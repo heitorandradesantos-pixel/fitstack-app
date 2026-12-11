@@ -156,6 +156,26 @@ async function buscarLeads(cfg: Cfg, hoje: string) {
     canal: p.mktChannel || "", temperatura: p.temperature || "", etapa: p.currentStep || "", por: p.employeeRegisterName || "",
   })).sort((a: any, b: any) => String(b.dia).localeCompare(String(a.dia)));
 }
+// Quem passou na catraca e quem pagou HOJE: tira das listas de sumidos e inadimplentes ao longo do dia
+async function atualizarHoje(cfg: Cfg) {
+  const hoje = ymd(agoraBR()), a = cfg.academia_id, entraram = new Set<string>(), pagaram = new Set<string>(), avisos: string[] = [];
+  try {
+    let itens: any[] = [];
+    for (const prm of [{ registerDateStart: hoje, registerDateEnd: hoje }, { dateStart: hoje, dateEnd: hoje }]) {
+      const r = await todas(cfg, "/api/v1/entries", prm, 20, 50);
+      itens = r.itens.filter((e: any) => String(e.date ?? e.registerDate ?? e.entryDate ?? e.dateEntry ?? "").slice(0, 10) === hoje);
+      if (itens.length) break;
+    }
+    for (const e of itens) { const id = e.idMember ?? e.idMemberEntry ?? e.member?.idMember; if (id) entraram.add(String(id)); }
+  } catch (e) { avisos.push("Entradas: " + (e as Error).message); }
+  try {
+    const r = await todas(cfg, "/api/v1/receivables", { receivingDateStart: hoje, receivingDateEnd: hoje }, 10, 50);
+    for (const x of r.itens) { if (x.idMemberPayer) pagaram.add(String(x.idMemberPayer)); }
+  } catch (e) { avisos.push("Pagamentos: " + (e as Error).message); }
+  await db.from("evo_dados").upsert({ academia_id: a, chave: "hoje", atualizado_em: new Date().toISOString(),
+    dados: { dia: hoje, entraram: [...entraram], pagaram: [...pagaram], avisos } });
+  return { entraram: entraram.size, pagaram: pagaram.size, avisosHoje: avisos };
+}
 // Atualização leve só dos leads, de hora em hora durante o dia (1 ou 2 consultas por academia)
 async function atualizarLeads(cfg: Cfg) {
   const hoje = ymd(agoraBR()), iniMes = hoje.slice(0, 8) + "01", a = cfg.academia_id;
@@ -233,7 +253,7 @@ async function sincronizar(cfg: Cfg) {
 
   // 2) Mensalidades vencidas e não pagas (últimos 120 dias)
   const rc = await todas(cfg, "/api/v1/receivables", {
-    dueDateStart: ymd(new Date(Date.parse(hoje) - 120 * DIA)), dueDateEnd: ontem, accountStatus: "4",
+    dueDateStart: ymd(new Date(Date.parse(hoje) - 120 * DIA)), dueDateEnd: ymd(new Date(Date.parse(hoje) - 3 * DIA)), accountStatus: "4",
   }, 30);
   if (rc.truncado) avisos.push("Muitas contas em aberto: lista de inadimplentes cortada em 1.500.");
   const porDevedor = new Map<string, any>();
@@ -635,14 +655,15 @@ Deno.serve(async (req) => {
     for (const a of alvos) {
       const { data: c } = await db.from("integracoes_evo").select("dns, token, ultima_sync").eq("academia_id", a).maybeSingle();
       if (!c) { saida.push({ academia_id: a, erro: "Chave do EVO não cadastrada." }); continue; }
-      if (!cron && !String(body.modo || "").startsWith("diag") && body.modo !== "fin" && body.modo !== "leads" && c.ultima_sync && Date.now() - Date.parse(c.ultima_sync) < 30 * 60000) {
+      if (!cron && !String(body.modo || "").startsWith("diag") && body.modo !== "fin" && body.modo !== "leads" && body.modo !== "hoje" && c.ultima_sync && Date.now() - Date.parse(c.ultima_sync) < 30 * 60000) {
         saida.push({ academia_id: a, erro: "Os dados foram atualizados há menos de 30 minutos. Para economizar as consultas do EVO, espere um pouco." }); continue;
       }
       const cfg: Cfg = { academia_id: a, dns: c.dns, token: c.token, calls: 0 };
       try {
         if (body.modo === "diag") { saida.push({ academia_id: a, diag: await diagnostico(cfg) }); continue; }
         if (body.modo === "diag-fin") { saida.push({ academia_id: a, diag: await sondar(cfg, body.sonda) }); continue; }
-        if (body.modo === "leads") { const l = await atualizarLeads(cfg); saida.push({ academia_id: a, ok: true, ...l, consultas: cfg.calls }); continue; }
+        if (body.modo === "leads") { const l = await atualizarLeads(cfg); const h = await atualizarHoje(cfg); saida.push({ academia_id: a, ok: true, ...l, ...h, consultas: cfg.calls }); continue; }
+        if (body.modo === "hoje") { const h = await atualizarHoje(cfg); saida.push({ academia_id: a, ok: true, ...h, consultas: cfg.calls }); continue; }
         if (body.modo === "fin") { const f = await sincronizarFinanceiro(cfg); saida.push({ academia_id: a, ok: true, financeiro: f, consultas: cfg.calls }); continue; }
         T0.v = Date.now();
         let r;

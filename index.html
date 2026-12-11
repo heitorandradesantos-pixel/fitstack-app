@@ -1027,16 +1027,21 @@ function painelResultados(R){
   return h+'<p class="small muted" style="margin:10px 0 0">O resultado é medido pelo EVO na busca de cada manhã: voltou = passou na catraca depois do contato; pagou = a dívida diminuiu; renovou = o plano ganhou data nova.</p></section>';
 }
 // ---- Contatos do dia ----
+// Quem passou na catraca ou pagou hoje (o EVO é consultado de hora em hora): sai de sumidos, risco e inadimplentes
+function hojeSets(){var H=(S.evoDados||{}).hoje;if(!H||H.dia!==hojeBR())return {e:{},p:{}};
+  if(H._sets)return H._sets;var e={},p={};(H.entraram||[]).forEach(function(i){e[String(i)]=1;});(H.pagaram||[]).forEach(function(i){p[String(i)]=1;});
+  return (H._sets={e:e,p:p});}
 function itensDe(lista){
-  var D=S.evoDados||{},f=S.filtro||'';
-  if(lista==='risco'){var rs=(D.risco||{}).itens||[];if(f==='todos')return rs;var C0=S.evoCont||{};
+  var D=S.evoDados||{},f=S.filtro||'',HS=hojeSets();
+  if(lista==='risco'){var rs=((D.risco||{}).itens||[]).filter(function(x){return !HS.e[String(x.id)];});if(f==='todos')return rs;var C0=S.evoCont||{};
     return rs.filter(function(x){return !x.chamadoRecente||contAtivo('risco',C0['risco:'+x.id]);}).slice(0,20);}
   if(lista==='alerta')return S.evoEventos||[];
   if(lista==='aniversario')return ((D.aniversariantes||{}).itens||[]).filter(function(x){return f==='semana'?x.em>0:x.em===0;});
   if(lista==='sumido')return ((D.sumidos||{}).itens||[]).filter(function(x){
+    if(HS.e[String(x.id)])return false;
     if(S.orig&&x.org&&(S.orig==='direto'?x.org!=='direto':x.org==='direto'))return false;
     if(f==='15')return x.dias>=15&&x.dias<30; if(f==='30')return x.dias>=30; if(f==='nunca')return x.nunca; return x.dias>=7&&x.dias<15;});
-  if(lista==='inad')return ((D.inadimplentes||{}).itens||[]).filter(function(x){return f==='ex'?!x.ativo:x.ativo;});
+  if(lista==='inad')return ((D.inadimplentes||{}).itens||[]).filter(function(x){if(x.id!=null&&HS.p[String(x.id)])return false;return f==='ex'?!x.ativo:x.ativo;});
   if(lista==='renovacao')return (D.vencendo||{}).itens||[];
   if(lista==='lead')return ((D.leads||{}).itens||[]).filter(function(x){var n=diasDesde(x.dia);
     if(f==='conv')return x.convertido; if(x.convertido)return false;
@@ -1129,12 +1134,14 @@ function telaContatos(){
   }
   h+='</section>';
   if(D._aniversariantes)h+='<p class="small muted">Lista do EVO de '+dataHora(D._aniversariantes)+'.</p>';
+  if(D.hoje&&D.hoje.dia===hojeBR()&&(L==='sumido'||L==='inad'||L==='risco'))h+='<p class="small muted">Quem passou na catraca ou pagou hoje sai daqui sozinho. Última conferência no EVO: '+dataHora(D._hoje)+' (de hora em hora, das 9h às 21h).</p>';
   return h;
 }
 function arrLista(L){var D=S.evoDados||{};if(L==='alerta')return S.evoEventos||[];var k={risco:'risco',aniversario:'aniversariantes',sumido:'sumidos',inad:'inadimplentes',renovacao:'vencendo',lead:'leads',cancelado:'cancelados'}[L];return (D[k]||{}).itens||[];}
 function achar(k){var i=k.indexOf(':'),L=k.slice(0,i),id=k.slice(i+1),x=null;
   arrLista(L).forEach(function(y){if(String(y.id)===id)x=y;});return {L:L,x:x};}
 setInterval(function(){if(S.atual&&S.tab==='contatos'&&!document.hidden)carregarContatos();},30000);
+setInterval(function(){if(S.atual&&(S.tab==='contatos'||S.tab==='inicio')&&!document.hidden)carregarEvoDados();},600000);
 function marcar(k){var a=achar(k);if(!a.x)return;
   if(contAtivo(a.L,(S.evoCont||{})[k]))return;
   var tmp={id:'tmp',lista:a.L,id_aluno:String(a.x.id),por:S.sess.user.id,por_nome:(S.sess.user.user_metadata&&S.sess.user.user_metadata.nome)||'Você',quando:new Date().toISOString(),dia:hojeBR()};
