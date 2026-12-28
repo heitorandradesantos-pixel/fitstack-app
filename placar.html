@@ -480,8 +480,13 @@ function escalaDia(D,cfg){
   return Object.assign({tipo:tipo,feriado:fer,rotulo:fer?'Feriado ('+fer+')':tipo==='sab'?'Sábado':'Domingo'},e[tipo]);
 }
 function hCurta(h){const p=String(h||'').split(':');return Number(p[0])+'h'+(p[1]&&p[1]!=='00'?p[1]:'');}
+function foraPlacar(D,cfg){cfg=cfg||(S&&S.cfg);const E=cfg&&cfg.escala;const e=escalaDia(D,cfg);
+  return !!(e&&e.abre&&E&&E.fora&&(!E.foraDesde||D>=E.foraDesde));}
 function turnosDia(D,cfg){
-  const e=escalaDia(D,cfg);if(!e)return TURNOS;if(!e.abre)return [];
+  const c=cfg||(S&&S.cfg);
+  const e=escalaDia(D,cfg);
+  if(!e){if(c&&!c.noiteDupla&&c.noite2Ate&&D&&D<=c.noite2Ate)return TURNOS_BASE.slice(0,2).concat(NOITE_DUPLA);return TURNOS;}
+  if(!e.abre||foraPlacar(D,cfg))return [];
   const hz=hCurta(e.ini)+' às '+hCurta(e.fim),dois=Number(e.pessoas)>1;
   const a=[{k:'plantao',nome:dois?'Plantão 1':'Plantão',horario:hz,foco:e.rotulo+', das '+hz+'. '+(dois?'Balcão e vendas: atender quem chega, fechar a visita e pedir indicação.':'Atender bem quem chega, fechar a visita e fazer os contatos do dia.')}];
   if(dois)a.push({k:'plantao2',nome:'Plantão 2',horario:hz,foco:e.rotulo+', das '+hz+'. Relacionamento: inadimplentes, alunos sumidos e Instagram. Ajuda no balcão quando encher.'});
@@ -566,8 +571,8 @@ function mergeCfg(d){
   const c=clone(PADRAO);
   if(d){
     if(d.metas)TODOS_TURNOS.forEach(function(t){if(d.metas[t])c.metas[t]=Object.assign({},d.metas[t]);});
-    c.noiteDupla=!!d.noiteDupla;
-    if(d.escala&&typeof d.escala==='object'){const e=d.escala;c.escala={ativa:!!e.ativa,desde:String(e.desde||''),sab:Object.assign({},c.escala.sab,e.sab||{}),dom:Object.assign({},c.escala.dom,e.dom||{}),feriados:Array.isArray(e.feriados)?e.feriados.slice(0,40):[]};}
+    c.noiteDupla=!!d.noiteDupla;if(d.noite2Ate)c.noite2Ate=String(d.noite2Ate);
+    if(d.escala&&typeof d.escala==='object'){const e=d.escala;c.escala={ativa:!!e.ativa,desde:String(e.desde||''),fora:!!e.fora,foraDesde:String(e.foraDesde||''),sab:Object.assign({},c.escala.sab,e.sab||{}),dom:Object.assign({},c.escala.dom,e.dom||{}),feriados:Array.isArray(e.feriados)?e.feriados.slice(0,40):[]};}
     if(d.prazos)Object.assign(c.prazos,d.prazos);
     if(d.gerenteNome)c.gerenteNome=String(d.gerenteNome);
     if(d.unidade)c.unidade=String(d.unidade);
@@ -740,7 +745,7 @@ function notaTurno(st){
 function ranking(ym){
   const com=S.com,P=new Map(),ger=chaveNome(S.cfg.gerenteNome);
   const regs=[];
-  S.registros.forEach(function(r){if(r.data&&r.data.slice(0,7)===ym&&chaveNome(r.nome)&&chaveNome(r.nome)!==ger)regs.push(r);});
+  S.registros.forEach(function(r){if(r.data&&r.data.slice(0,7)===ym&&chaveNome(r.nome)&&chaveNome(r.nome)!==ger&&turnosDia(r.data).some(function(T){return T.k===r.turno;}))regs.push(r);});
   regs.sort(function(a,b){return a.data<b.data?-1:a.data>b.data?1:TI[a.turno]-TI[b.turno];});
   regs.forEach(function(r){
     const st=statusTurno(r.data,r.turno);if(st.s==='andamento'||st.s==='fora')return;
@@ -878,9 +883,9 @@ async function removerGerencia(id){
 async function salvarMetas(){
   const c=S.metasDraft||clone(S.cfg);
   const metas={};const esc0=c.escala||PADRAO.escala;
-  const TS=TURNOS.map(function(T){return T.k;}).concat(esc0.ativa?['plantao'].concat(Number(esc0.sab.pessoas)>1||Number(esc0.dom.pessoas)>1?['plantao2']:[]):[]);
+  const TS=(c.noiteDupla?TURNOS_BASE.slice(0,2).concat(NOITE_DUPLA):TURNOS_BASE).map(function(T){return T.k;}).concat(esc0.ativa&&!esc0.fora?['plantao'].concat(Number(esc0.sab.pessoas)>1||Number(esc0.dom.pessoas)>1?['plantao2']:[]):[]);
   TS.map(function(k){return {k:k};}).forEach(function(T){metas[T.k]={};listaCampos(c).forEach(function(k){const n=num(c.metas[T.k]&&c.metas[T.k][k]);if(n>0)metas[T.k][k]=n;});});
-  const body={extras:clone(c.extras||{}),metas:metas,noiteDupla:!!c.noiteDupla,escala:{ativa:!!esc0.ativa,desde:esc0.ativa?(esc0.desde||hoje()):'',sab:Object.assign({},esc0.sab),dom:Object.assign({},esc0.dom),feriados:(esc0.feriados||[]).slice(0,40)},prazos:Object.assign({},c.prazos),gerenteNome:String(c.gerenteNome||'Gerente').trim()||'Gerente',unidade:String(c.unidade||'').trim()||PADRAO.unidade,atualizadoEm:new Date().toISOString()};
+  const body={extras:clone(c.extras||{}),metas:metas,noiteDupla:!!c.noiteDupla,noite2Ate:c.noiteDupla?'':(c.noite2Ate||''),escala:{ativa:!!esc0.ativa,desde:esc0.ativa?(esc0.desde||hoje()):'',fora:!!(esc0.ativa&&esc0.fora),foraDesde:esc0.ativa&&esc0.fora?(esc0.foraDesde||hoje().slice(0,8)+'01'):'',sab:Object.assign({},esc0.sab),dom:Object.assign({},esc0.dom),feriados:(esc0.feriados||[]).slice(0,40)},prazos:Object.assign({},c.prazos),gerenteNome:String(c.gerenteNome||'Gerente').trim()||'Gerente',unidade:String(c.unidade||'').trim()||PADRAO.unidade,atualizadoEm:new Date().toISOString()};
   try{await writeRetry(function(){return S.db.doc('config/metas').set(body);});S.cfg=mergeCfg(body);aplicarExtras(S.cfg);aplicarTurnos(S.cfg);S.metasDraft=null;toast(S.isOwner?'Metas salvas. Já valem para todos.':'Metas salvas. Já valem para todos, e a mudança ficou registrada para o dono.');carregarHistorico();}
   catch(e){writeErr(e);return;}
   render();
@@ -980,7 +985,8 @@ function stepper(f,val,dis){
 
 function viewRecepcao(){
   ajustarTurnoRec();
-  if(!turnosDia(S.dataRec).length){const e0=escalaDia(S.dataRec);return '<div class="panel rec-head"><div><label class="lbl" for="rec-data">Data</label><input type="date" id="rec-data" value="'+S.dataRec+'" max="'+hoje()+'"></div></div><div class="panel"><b>'+esc(e0?e0.rotulo:'Este dia')+': a academia não abre.</b><p class="muted" style="margin:6px 0 0">Não tem turno para preencher neste dia. Se a academia abriu, o dono ou o gerente ajusta em Metas e prazos → Sábado, domingo e feriado.</p></div>';}
+  if(!turnosDia(S.dataRec).length){const e0=escalaDia(S.dataRec);if(foraPlacar(S.dataRec))return '<div class="panel rec-head"><div><label class="lbl" for="rec-data">Data</label><input type="date" id="rec-data" value="'+S.dataRec+'" max="'+hoje()+'"></div></div><div class="panel"><b>'+esc(e0?e0.rotulo:'Este dia')+': atendimento do freelancer.</b><p class="muted" style="margin:6px 0 0">Fim de semana e feriado ficam fora do Placar: não tem turno para preencher e não conta na média nem na comissão.</p></div>';
+  return '<div class="panel rec-head"><div><label class="lbl" for="rec-data">Data</label><input type="date" id="rec-data" value="'+S.dataRec+'" max="'+hoje()+'"></div></div><div class="panel"><b>'+esc(e0?e0.rotulo:'Este dia')+': a academia não abre.</b><p class="muted" style="margin:6px 0 0">Não tem turno para preencher neste dia. Se a academia abriu, o dono ou o gerente ajusta em Metas e prazos → Sábado, domingo e feriado.</p></div>';}
   syncDraft();
   const t=S.turnoRec,k=keyRec(),r=S.registros.get(k),c=S.confs.get(k),d=S.draft,v=d.v||{};
   const T=turnosDia(S.dataRec).find(function(x){return x.k===t;})||TURNOS[0];
@@ -1208,7 +1214,7 @@ function viewGerente(){
 
 function gradeDia(D,modo){
   const ts=turnosDia(D),e=escalaDia(D);
-  const av=e?'<p class="muted small" style="margin:0">'+esc(e.rotulo)+': '+(e.abre?'plantão das '+hCurta(e.ini)+' às '+hCurta(e.fim)+'.':'a academia não abre.')+'</p>':'';
+  const av=e?'<p class="muted small" style="margin:0">'+esc(e.rotulo)+': '+(foraPlacar(D)?'atendimento do freelancer, fora do Placar.':e.abre?'plantão das '+hCurta(e.ini)+' às '+hCurta(e.fim)+'.':'a academia não abre.')+'</p>':'';
   if(!ts.length)return av;
   return av+'<div class="grid3" style="--n:'+Math.max(ts.length,e?2:1)+'">'+ts.map(function(T){return cardTurno(D,T.k,modo);}).join('')+'</div>';
 }
@@ -1309,7 +1315,7 @@ function metasHtml(){
   const c=S.metasDraft||S.cfg;
   const thRow='style="font-family:var(--body);text-transform:none;letter-spacing:0;font-size:14px;font-weight:600;white-space:normal"';
   const E=c.escala||PADRAO.escala,doisP=Number(E.sab.pessoas)>1||Number(E.dom.pessoas)>1;
-  const TT=(c.noiteDupla?TURNOS_BASE.slice(0,2).concat(NOITE_DUPLA):TURNOS_BASE).concat(E.ativa?[{k:'plantao',nome:doisP?'Plantão 1':'Plantão',horario:'sáb, dom e feriado'}].concat(doisP?[{k:'plantao2',nome:'Plantão 2',horario:'sáb, dom e feriado'}]:[]):[]);
+  const TT=(c.noiteDupla?TURNOS_BASE.slice(0,2).concat(NOITE_DUPLA):TURNOS_BASE).concat(E.ativa&&!E.fora?[{k:'plantao',nome:doisP?'Plantão 1':'Plantão',horario:'sáb, dom e feriado'}].concat(doisP?[{k:'plantao2',nome:'Plantão 2',horario:'sáb, dom e feriado'}]:[]):[]);
   const linhaEsc=function(k,nome){const x=E[k];return '<div class="esc-l"><b>'+nome+'</b>'+
     '<label><input type="checkbox" data-esc="'+k+'.abre"'+(x.abre?' checked':'')+'> Abre</label>'+
     '<label>das <input type="time" data-esc="'+k+'.ini" value="'+esc(x.ini)+'"'+(x.abre?'':' disabled')+'></label>'+
@@ -1317,7 +1323,8 @@ function metasHtml(){
     '<label>Pessoas na recepção <select data-esc="'+k+'.pessoas"'+(x.abre?'':' disabled')+'><option value="1"'+(Number(x.pessoas)>1?'':' selected')+'>1</option><option value="2"'+(Number(x.pessoas)>1?' selected':'')+'>2</option></select></label></div>';};
   const escHtml='<div class="sep"></div><div class="lbl">Sábado, domingo e feriado</div>'+
     '<label class="dupla" style="margin-top:0"><input type="checkbox" data-esc="ativa"'+(E.ativa?' checked':'')+'> <span><b>Minha academia tem horário diferente no fim de semana e nos feriados.</b> Nesses dias o Placar troca os turnos da semana por um <b>Plantão</b>, com metas próprias e prazo no horário de fechar.</span></label>'+
-    (E.ativa?linhaEsc('sab','Sábado')+linhaEsc('dom','Domingo e feriado')+
+    (E.ativa?'<label class="dupla"><input type="checkbox" data-esc="fora"'+(E.fora?' checked':'')+'> <span><b>No fim de semana e no feriado quem atende é freelancer.</b> Esses dias ficam fora do Placar: não têm turno, não contam na média nem na comissão das recepcionistas'+(E.fora&&E.foraDesde?' (desde '+fmtData(E.foraDesde)+')':' (vale desde o dia 1º deste mês)')+'.</span></label>'+
+      linhaEsc('sab','Sábado')+linhaEsc('dom','Domingo e feriado')+
       '<div style="margin-top:10px"><label class="lbl" for="esc-fer">Feriados da cidade (os nacionais já entram sozinhos)</label><input id="esc-fer" data-esc="feriados" placeholder="Ex.: 14/12, 26/07" value="'+esc((E.feriados||[]).map(function(f){return f.length===5?f.slice(3)+'/'+f.slice(0,2):f.slice(8)+'/'+f.slice(5,7)+'/'+f.slice(0,4);}).join(', '))+'"><p class="muted small" style="margin:6px 0 0">Escreva dia/mês, separados por vírgula. Feriados nacionais: 1/1, Sexta-feira Santa, 21/4, 1/5, 7/9, 12/10, 2/11, 15/11, 20/11 e 25/12. As metas do plantão ficam na coluna Plantão da tabela acima.</p></div>':'');
   let h='<details class="panel fold" data-keep="metas"'+(S.open.metas?' open':'')+'><summary><span class="h2">Metas e prazos</span><span class="muted small">Dever de casa de cada turno</span></summary>'+
     '<label class="dupla"><input type="checkbox" data-dupla="1"'+(c.noiteDupla?' checked':'')+'> <span><b>2 recepcionistas à noite</b> (Noite 1 e Noite 2). Cada uma tem o próprio turno, metas e pontos, e entram na comissão do mesmo jeito. Divida as funções da noite entre as duas colunas.</span></label>'+
@@ -1505,11 +1512,12 @@ view.addEventListener('change',function(e){
   const el=e.target;
   if(el.dataset&&el.dataset.esc){if(!S.metasDraft)S.metasDraft=clone(S.cfg);const d=S.metasDraft;if(!d.escala)d.escala=clone(PADRAO.escala);S.open.metas=true;
     const p=el.dataset.esc.split('.');
-    if(p[0]==='ativa'){d.escala.ativa=el.checked;if(el.checked){['plantao','plantao2'].forEach(function(k){if(!d.metas[k]||!Object.keys(d.metas[k]).length)d.metas[k]=clone(PADRAO.metas[k]);});}}
+    if(p[0]==='fora'){d.escala.fora=el.checked;d.escala.foraDesde=el.checked?(d.escala.foraDesde||hoje().slice(0,8)+'01'):'';}
+    else if(p[0]==='ativa'){d.escala.ativa=el.checked;if(el.checked){['plantao','plantao2'].forEach(function(k){if(!d.metas[k]||!Object.keys(d.metas[k]).length)d.metas[k]=clone(PADRAO.metas[k]);});}}
     else if(p[0]==='feriados'){d.escala.feriados=String(el.value||'').split(/[,;\s]+/).map(function(x){const m=x.match(/^(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?$/);if(!m)return '';const dd=m[1].padStart(2,'0'),mm=m[2].padStart(2,'0');return m[3]?m[3]+'-'+mm+'-'+dd:mm+'-'+dd;}).filter(Boolean);return;}
     else{d.escala[p[0]][p[1]]=p[1]==='abre'?el.checked:p[1]==='pessoas'?Number(el.value):el.value;if(p[1]!=='abre'&&p[1]!=='pessoas')return;}
     render();return;}
-  if(el.dataset&&el.dataset.dupla){if(!S.metasDraft)S.metasDraft=clone(S.cfg);S.metasDraft.noiteDupla=el.checked;S.open.metas=true;
+  if(el.dataset&&el.dataset.dupla){if(!S.metasDraft)S.metasDraft=clone(S.cfg);S.metasDraft.noiteDupla=el.checked;S.metasDraft.noite2Ate=el.checked?'':(S.cfg.noiteDupla?addDias(hoje().slice(0,8)+'01',-1):(S.cfg.noite2Ate||''));S.open.metas=true;
     if(el.checked){const m=S.metasDraft.metas;if(!m.noite2||!Object.keys(m.noite2).length)m.noite2=clone(PADRAO.metas.noite2);if(!S.metasDraft.prazos.noite2)S.metasDraft.prazos.noite2=S.metasDraft.prazos.noite||'23:00';}
     render();return;}
   if(el.id==='rec-data'&&el.value){flush();S.dataRec=el.value>hoje()?hoje():el.value;S.confirmFechar=false;render();}
