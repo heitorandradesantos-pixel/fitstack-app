@@ -689,9 +689,46 @@ function tolMin(){const n=Number(S&&S.cfg&&S.cfg.tolerancia);return isFinite(n)&
 function prazoTurno(s,t){return quando(s,prazoHora(s,t));}
 function prazoGer(s){return quando(addDias(s,1),S.cfg.prazos.gerente);}
 
+/* ---------- abono: WhatsApp bloqueado (ou outro motivo) de um turno em diante ---------- */
+function chaveT(D,t){return D+'#'+(TI[t]!=null?TI[t]:9);}
+function abonoDe(D,t){const k=chaveT(D,t);return (S.abonos||[]).find(function(a){return !a.removido&&k>=a.ini&&(!a.fim||k<=a.fim);})||null;}
+function abonoAberto(){return (S.abonos||[]).find(function(a){return !a.removido&&!a.fim;})||null;}
+async function gravarAbonos(lista){await writeRetry(function(){return S.db.doc('config/abonos').set({lista:lista,atualizadoEm:new Date().toISOString()});});}
+function podeAbonar(){return (S.isOwner||papel()==='gerente')&&!S.readOnly&&S.dbState==='on';}
+async function abonar(){
+  const f=S.abForm||{};const D=f.data||hoje(),t=f.turno||turnoAgora(),motivo=String(f.motivo||'WhatsApp bloqueado').trim()||'WhatsApp bloqueado';
+  if(abonoAberto()){toast('Já tem um abono aberto. Marque "voltou ao normal" antes de abrir outro.');return;}
+  const lista=(S.abonos||[]).slice();lista.push({id:String(Date.now()),ini:chaveT(D,t),iniData:D,iniTurno:t,fim:null,motivo:motivo,por:S.meId||'',porNome:S.meName||'',em:new Date().toISOString()});
+  try{await gravarAbonos(lista);S.abForm=null;toast('Abonado a partir de '+fmtData(D)+' · '+TN[t]+'. Quando normalizar, toque em "voltou ao normal".');}catch(e){writeErr(e);}
+}
+async function fecharAbono(){
+  const a=abonoAberto();if(!a)return;const D=hoje(),t=turnoAgora();
+  const lista=(S.abonos||[]).map(function(x){return x.id===a.id?Object.assign({},x,{fim:chaveT(D,t),fimData:D,fimTurno:t,fechadoPor:S.meName||'',fechadoEm:new Date().toISOString()}):x;});
+  try{await gravarAbonos(lista);toast('Pronto. O abono vale até o turno de agora ('+TN[t]+' de '+fmtData(D)+').');}catch(e){writeErr(e);}
+}
+async function removerAbono(id){
+  const lista=(S.abonos||[]).map(function(x){return x.id===id?Object.assign({},x,{removido:true,removidoPor:S.meName||'',removidoEm:new Date().toISOString()}):x;});
+  try{await gravarAbonos(lista);toast('Abono removido. Os turnos voltaram a contar.');}catch(e){writeErr(e);}
+}
+function abonosHtml(){
+  const ab=abonoAberto(),pode=podeAbonar();
+  const mes=hoje().slice(0,7),lista=(S.abonos||[]).filter(function(a){return !a.removido&&(String(a.iniData).slice(0,7)===mes||!a.fim||String(a.fimData||'').slice(0,7)===mes);});
+  let h='<section class="panel"><div class="h2" style="margin-bottom:6px">Abonos (WhatsApp bloqueado)</div>';
+  if(ab)h+='<div class="banner warn"><b>'+esc(ab.motivo)+' desde '+dsem(ab.iniData)+' '+fmtData(ab.iniData)+' · '+TN[ab.iniTurno]+'.</b> Os turnos a partir daí não contam na média nem na comissão.'+(pode?'<div class="row" style="margin-top:8px"><button class="btn primary" data-act="ab-fim">Voltou ao normal</button></div>':'')+'</div>';
+  else if(pode){const f=S.abForm||{};const Df=f.data||hoje();
+    h+='<p class="muted small" style="margin:0 0 8px">Se o WhatsApp da recepção bloquear, marque o turno em que começou. Daquele turno em diante ninguém perde ponto, até você marcar que voltou ao normal.</p>'+
+      '<div class="row" style="flex-wrap:wrap;gap:8px;align-items:end"><div><label class="lbl" for="ab-data">Começou em</label><input type="date" id="ab-data" data-ab="data" value="'+Df+'" max="'+hoje()+'"></div>'+
+      '<div><label class="lbl" for="ab-turno">Turno</label><select id="ab-turno" data-ab="turno">'+TURNOS_BASE.concat(NOITE_DUPLA.slice(1)).filter(function(T){return turnosDia(Df).some(function(x){return x.k===T.k;});}).map(function(T){return '<option value="'+T.k+'"'+((f.turno||turnoAgora())===T.k?' selected':'')+'>'+TN[T.k]+'</option>';}).join('')+'</select></div>'+
+      '<div style="flex:1;min-width:180px"><label class="lbl" for="ab-mot">Motivo</label><input id="ab-mot" data-ab="motivo" value="'+esc(f.motivo||'WhatsApp bloqueado')+'"></div>'+
+      '<button class="btn" data-act="ab-ini">Abonar deste turno em diante</button></div>';}
+  if(lista.length)h+='<ul class="small" style="margin:10px 0 0;padding-left:18px">'+lista.map(function(a){return '<li>'+esc(a.motivo)+': '+fmtData(a.iniData)+' '+TN[a.iniTurno]+(a.fim?' até '+fmtData(a.fimData)+' '+TN[a.fimTurno]:' até agora')+' <span class="muted">· por '+esc(a.porNome||'—')+'</span>'+(pode?' <button class="btn ghost sm" data-act="ab-rem" data-id="'+esc(a.id)+'">Remover</button>':'')+'</li>';}).join('')+'</ul>';
+  else if(!ab&&!pode)h+='<p class="muted small" style="margin:0">Nenhum abono neste mês.</p>';
+  return h+'</section>';
+}
 function statusTurno(data,t){
   const now=new Date();
   const r=S.registros.get(data+'_'+t);
+  const ab=abonoDe(data,t);if(ab)return {s:'fora',sc:r?score(r,t):0,r:r||null,abonado:ab,label:'Abonado · '+ab.motivo};
   if(!r&&data<S.inicio)return {s:'fora',sc:0,r:null,label:'Antes do placar'};
   const sc=r?score(r,t):0;
   const prazo=prazoTurno(data,t);
@@ -715,7 +752,7 @@ function statusConf(data,t){
     const label=aprovouAbaixo?'Aprovou sem cobrar':!noPrazo?'Conferiu atrasado':c.status==='ok'?'Conferido':'Cobrança registrada';
     return {s:s,c:c,st:st,noPrazo:noPrazo,aprovouAbaixo:aprovouAbaixo,label:label};
   }
-  if(st.s==='fora')return {s:'fora',st:st,label:'—'};
+  if(st.s==='fora')return {s:'fora',st:st,label:st.abonado?'Abonado':'—'};
   if(st.s==='andamento')return {s:'andamento',st:st,label:'Aguardando o turno'};
   if(new Date()>prazo)return {s:'falhou',st:st,label:'Não conferiu'};
   return {s:'pendente',st:st,label:'Conferir até '+S.cfg.prazos.gerente+' de '+fmtData(addDias(data,1))};
@@ -1207,6 +1244,7 @@ function viewGerente(){
   h+=pend.length?'<div class="banner warn"><b>'+pend.length+(pend.length>1?' turnos esperando':' turno esperando')+(souGerente?' sua conferência':' conferência do gerente')+'</b><div class="chips">'+
     pend.map(function(p){return '<button class="chip t-'+(p.s==='falhou'?'bad':'warn')+'" data-act="ir-ger" data-d="'+p.day+'">'+dsem(p.day)+' '+fmtData(p.day)+' · '+TN[p.t]+'</button>';}).join('')+'</div></div>'
     :'<div class="banner ok">Nenhum turno pendente de conferência nos últimos 7 dias.</div>';
+  h+=abonosHtml();
   h+=gradeDia(D,souGerente?'gerente':'leitura');
   if(!S.isOwner&&pode('placar_gestao'))h+=metasHtml();
   h+='<p class="muted small">Regra: turno abaixo de 90% ou fechado fora do prazo exige cobrança registrada. Prazo de conferência: até '+esc(S.cfg.prazos.gerente)+' do dia seguinte. O dono acompanha cada conferência em tempo real.</p>';
@@ -1377,6 +1415,7 @@ function viewDono(){
   if(faltaSenha)h+='<div class="banner warn"><b>Crie as senhas antes de compartilhar.</b><span>Sem a senha do gerente, ninguém entra na área do gerente. Sem a sua, Gerente e Dono abrem direto na sua conta.</span></div>'+acessosHtml();
   if(S.dbState==='on'&&S.registros.size===0)h+='<div class="banner">Nenhum turno registrado ainda. Assim que a recepção começar a preencher, os números aparecem aqui ao vivo.</div>';
   h+='<div class="kpis">'+kpis.map(function(x){return '<div class="kpi"><span class="lbl">'+x.k+'</span><div class="v num c-'+x.t+(x.money?' money':'')+'">'+esc(x.v)+'</div><div class="s">'+esc(x.s)+'</div></div>';}).join('')+'</div>';
+  h+=abonosHtml();
   h+=gradeDia(D,'leitura');
   h+=comissaoResumo();
   h+='<div class="two">'+boardSemana(D)+cardGerente(D)+'</div>';
@@ -1494,6 +1533,7 @@ view.addEventListener('input',function(e){
     if(f==='nome'||f==='passagem')val=el.value;else if(f==='inad_valor')val=money(el.value);else val=num(el.value);
     setCampo(f,val);return;
   }
+  if(el.dataset.ab){S.abForm=S.abForm||{};S.abForm[el.dataset.ab]=el.value;return;}
   if(el.dataset.ui){const k=el.dataset.k;const ui=S.confUI[k]||(S.confUI[k]={modo:'cobranca',acao:'feedback',nota:''});ui.modo='cobranca';ui[el.dataset.ui]=el.value;return;}
   if(el.id==='eu-nome'){S.euNome=el.value;return;}
   if(el.dataset.senha){S.senhaForm[el.dataset.senha]=el.value;return;}
@@ -1519,6 +1559,7 @@ view.addEventListener('change',function(e){
     else if(p[0]==='feriados'){d.escala.feriados=String(el.value||'').split(/[,;\s]+/).map(function(x){const m=x.match(/^(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?$/);if(!m)return '';const dd=m[1].padStart(2,'0'),mm=m[2].padStart(2,'0');return m[3]?m[3]+'-'+mm+'-'+dd:mm+'-'+dd;}).filter(Boolean);return;}
     else{d.escala[p[0]][p[1]]=p[1]==='abre'?el.checked:p[1]==='pessoas'?Number(el.value):el.value;if(p[1]!=='abre'&&p[1]!=='pessoas')return;}
     render();return;}
+  if(el.dataset&&el.dataset.ab){S.abForm=S.abForm||{};S.abForm[el.dataset.ab]=el.value;if(el.dataset.ab==='data')render();return;}
   if(el.dataset&&el.dataset.tol){if(!S.metasDraft)S.metasDraft=clone(S.cfg);S.metasDraft.tolerancia=Math.max(0,Math.min(120,Number(el.value)||0));S.open.metas=true;return;}
   if(el.dataset&&el.dataset.dupla){if(!S.metasDraft)S.metasDraft=clone(S.cfg);S.metasDraft.noiteDupla=el.checked;S.metasDraft.noite2Ate=el.checked?'':(S.cfg.noiteDupla?addDias(hoje().slice(0,8)+'01',-1):(S.cfg.noite2Ate||''));S.open.metas=true;
     if(el.checked){const m=S.metasDraft.metas;if(!m.noite2||!Object.keys(m.noite2).length)m.noite2=clone(PADRAO.metas.noite2);if(!S.metasDraft.prazos.noite2)S.metasDraft.prazos.noite2=S.metasDraft.prazos.noite||'23:00';}
@@ -1545,6 +1586,9 @@ view.addEventListener('click',function(e){
   else if(a==='conf-cancel'){if(S.confUI[k])S.confUI[k].modo=null;render();}
   else if(a==='conf-cobrado')salvarConf(k,'cobrado');
   else if(a==='reabrir')reabrir(k);
+  else if(a==='ab-ini')abonar();
+  else if(a==='ab-fim')fecharAbono();
+  else if(a==='ab-rem')removerAbono(b.dataset.id);
   else if(a==='dia'){const d=Number(b.dataset.d);if(b.dataset.w==='ger')S.dataGer=addDias(S.dataGer,d);else S.dataDono=addDias(S.dataDono,d);render();}
   else if(a==='hoje'){if(b.dataset.w==='ger')S.dataGer=hoje();else S.dataDono=hoje();render();}
   else if(a==='ir-ger'){S.dataGer=b.dataset.d;render();}
@@ -1606,6 +1650,7 @@ function subscribe(){
     const m=new Map();snap.docs.forEach(function(d){if(d.exists)m.set(d.id,d.data());});S.registros=m;S.loaded.reg=true;onRemote();
   },dbErr);
   S.db.doc('config/metas').onSnapshot(function(d){S.cfg=mergeCfg(d.exists?d.data():null);aplicarExtras(S.cfg);aplicarTurnos(S.cfg);requestRender();},dbErr);
+  S.db.doc('config/abonos').onSnapshot(function(d){S.abonos=(d.exists&&d.data().lista)||[];requestRender();},function(){S.abonos=[];});
   S.db.doc('config/comissao').onSnapshot(function(d){S.com=mergeCom(d.exists?d.data():null);requestRender();},dbErr);
   S.db.doc('config/acesso').onSnapshot(function(d){S.acesso={gerenteHash:d.exists?(d.data().gerenteHash||null):null,loaded:true};requestRender();},dbErr);
   if(S.isOwner){
