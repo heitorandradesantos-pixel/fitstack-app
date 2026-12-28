@@ -218,6 +218,7 @@ async function sincronizar(cfg: Cfg) {
   const proximos7 = Array.from({ length: 8 }, (_, i) => md(ymd(new Date(Date.parse(hoje) + i * DIA))));
   const aniversariantes: any[] = [];
   const sumidos: any[] = [];
+  const wellhub: any[] = [];
   const vencendo: any[] = [];
   let bloqueados = 0, nuncaVieram = 0;
 
@@ -232,6 +233,7 @@ async function sincronizar(cfg: Cfg) {
     }
     const ult = soData(m.lastAccessDate);
     const desde = soData(m.registerDate);
+    if (org === "wellhub") wellhub.push({ id: m.idMember, nome, tel, ultima: ult || null, dias: ult ? diasEntre(ult, hoje) : null, desde });
     if (ult) {
       const d = diasEntre(ult, hoje);
       if (d >= 7) sumidos.push({ id: m.idMember, nome, tel, dias: d, ultima: ult, org });
@@ -350,7 +352,7 @@ async function sincronizar(cfg: Cfg) {
         .sort((a, b) => b[1] - a[1]).slice(0, 20),
     },
   };
-  return { hoje, resumo, aniversariantes, sumidos, vencendo, inadimplentes, cancelados, leads, risco: rr.risco, avisos };
+  return { hoje, resumo, aniversariantes, sumidos, wellhub, vencendo, inadimplentes, cancelados, leads, risco: rr.risco, avisos };
 }
 
 async function gravar(cfg: Cfg, r: Awaited<ReturnType<typeof sincronizar>>) {
@@ -362,6 +364,7 @@ async function gravar(cfg: Cfg, r: Awaited<ReturnType<typeof sincronizar>>) {
     { chave: "resumo", dados: { ...r.resumo, historico: hist.slice(-120), avisos: r.avisos, consultas: cfg.calls } },
     { chave: "aniversariantes", dados: { dia: r.hoje, itens: r.aniversariantes } },
     { chave: "sumidos", dados: { dia: r.hoje, itens: r.sumidos } },
+    { chave: "wellhub", dados: { dia: r.hoje, itens: r.wellhub } },
     { chave: "vencendo", dados: { dia: r.hoje, itens: r.vencendo } },
     { chave: "inadimplentes", dados: { dia: r.hoje, itens: r.inadimplentes } },
     { chave: "cancelados", dados: { dia: r.hoje, itens: r.cancelados } },

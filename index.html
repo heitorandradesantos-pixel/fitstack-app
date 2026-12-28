@@ -780,7 +780,7 @@ function telaIntegracoes(){
   return h;
 }
 // ================= EVO: PAINEL E CONTATOS =================
-var LISTAS={risco:'Salvar hoje',alerta:'Alertas',aniversario:'Aniversários',sumido:'Sumidos',inad:'Inadimplentes',renovacao:'Renovação',lead:'Leads',cancelado:'Cancelados'};
+var LISTAS={risco:'Salvar hoje',alerta:'Alertas',aniversario:'Aniversários',sumido:'Sumidos',wellhub:'Wellhub',inad:'Inadimplentes',renovacao:'Renovação',lead:'Leads',cancelado:'Cancelados'};
 function hojeBR(){return new Date(Date.now()-3*3600e3).toISOString().slice(0,10);}
 function dBR(x){return x?x.slice(8,10)+'/'+x.slice(5,7):'';}
 function brl(v){return 'R$ '+Number(v||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});}
@@ -792,7 +792,7 @@ function carregarEvoDados(){
     if(S.tab==='painel'||S.tab==='contatos'||S.tab==='inicio')render();});
 }
 // Depois de chamado, o aluno sai da lista de todo mundo (de qualquer turno) por alguns dias, conforme a lista
-var CONT_PAUSA={lead:2,sumido:5,inad:3,renovacao:3,aniversario:1,cancelado:7,risco:7,alerta:1};
+var CONT_PAUSA={wellhub:7,lead:2,sumido:5,inad:3,renovacao:3,aniversario:1,cancelado:7,risco:7,alerta:1};
 function contAtivo(L,c){if(!c)return null;var dias=CONT_PAUSA[L]||1;
   var desde=new Date(Date.now()-3*3600e3-(dias-1)*864e5).toISOString().slice(0,10);return c.dia>=desde?c:null;}
 function carregarContatos(){
@@ -1028,6 +1028,7 @@ function painelResultados(R){
 }
 // ---- Contatos do dia ----
 // Quem passou na catraca ou pagou hoje (o EVO é consultado de hora em hora): sai de sumidos, risco e inadimplentes
+function HSw(){return hojeSets().e;}
 function hojeSets(){var H=(S.evoDados||{}).hoje;if(!H||H.dia!==hojeBR())return {e:{},p:{}};
   if(H._sets)return H._sets;var e={},p={};(H.entraram||[]).forEach(function(i){e[String(i)]=1;});(H.pagaram||[]).forEach(function(i){p[String(i)]=1;});
   return (H._sets={e:e,p:p});}
@@ -1042,6 +1043,9 @@ function itensDe(lista){
     if(S.orig&&x.org&&(S.orig==='direto'?x.org!=='direto':x.org==='direto'))return false;
     if(f==='15')return x.dias>=15&&x.dias<30; if(f==='30')return x.dias>=30; if(f==='nunca')return x.nunca; return x.dias>=7&&x.dias<15;});
   if(lista==='inad')return ((D.inadimplentes||{}).itens||[]).filter(function(x){if(x.id!=null&&HS.p[String(x.id)])return false;return f==='ex'?!x.ativo:x.ativo;});
+  if(lista==='wellhub'){var wh=((D.wellhub||{}).itens||[]).slice().sort(function(a,b){return (a.dias==null?9999:a.dias)-(b.dias==null?9999:b.dias);});
+    if(f==='todos')return wh;if(f==='parado')return wh.filter(function(x){return x.dias==null||x.dias>30;});
+    return wh.filter(function(x){return x.dias!=null&&x.dias<=30;});}
   if(lista==='renovacao')return (D.vencendo||{}).itens||[];
   if(lista==='lead')return ((D.leads||{}).itens||[]).filter(function(x){var n=diasDesde(x.dia);
     if(f==='conv')return x.convertido; if(x.convertido)return false;
@@ -1053,7 +1057,7 @@ var ALERTAS={recurring_debit_charge_declined:'Cartão recusado na cobrança',ove
   contract_due_date:'Contrato vencendo',no_attendance:'Faltou ao treino',prospect_visit:'Visita de interessado',prospect_trial_class_completed:'Fez aula experimental'};
 function tipoBase(t){return String(t||'').toLowerCase().replace(/^.*\./,'');}
 function rotuloAlerta(t){return ALERTAS[tipoBase(t)]||String(t).replace(/^.*\./,'').replace(/_/g,' ');}
-var FILTROS={risco:[['','Prioridade de hoje'],['todos','Todos em risco']],aniversario:[['','Hoje'],['semana','Próximos 7 dias']],sumido:[['','7 a 14 dias'],['15','15 a 29 dias'],['30','30+ dias'],['nunca','Nunca treinaram']],inad:[['','Alunos ativos'],['ex','Ex-alunos']],lead:[['','Novos (até 2 dias)'],['morno','3 a 7 dias'],['frio','Mais de 7 dias'],['conv','Já matricularam']]};
+var FILTROS={wellhub:[['','Treinando (últimos 30 dias)'],['parado','Parados (30+ dias ou nunca vieram)'],['todos','Todos do Wellhub']],risco:[['','Prioridade de hoje'],['todos','Todos em risco']],aniversario:[['','Hoje'],['semana','Próximos 7 dias']],sumido:[['','7 a 14 dias'],['15','15 a 29 dias'],['30','30+ dias'],['nunca','Nunca treinaram']],inad:[['','Alunos ativos'],['ex','Ex-alunos']],lead:[['','Novos (até 2 dias)'],['morno','3 a 7 dias'],['frio','Mais de 7 dias'],['conv','Já matricularam']]};
 function diasDesde(d){return d?Math.max(0,Math.round((new Date(hojeBR()+'T12:00:00')-new Date(String(d).slice(0,10)+'T12:00:00'))/864e5)):0;}
 function detalhe(lista,x){
   if(lista==='risco')return 'Risco '+x.score+' · '+(x.motivos||[]).join(' · ');
@@ -1061,6 +1065,7 @@ function detalhe(lista,x){
   if(lista==='aniversario')return x.em===0?'Faz '+x.idade+' anos hoje 🎉':'Aniversário em '+x.em+' dia'+(x.em>1?'s':'')+' · faz '+x.idade;
   if(lista==='sumido')return (x.org&&x.org!=='direto'?(ORIG_N[x.org]||'')+' · ':'')+(x.nunca?'Matriculado em '+dBR(x.desde)+' e nunca treinou':'Não vem há '+x.dias+' dias · último treino '+dBR(x.ultima));
   if(lista==='inad')return brl(x.valor)+' · '+x.parcelas+' parcela'+(x.parcelas>1?'s':'')+' · atrasado há '+x.dias+' dia'+(x.dias>1?'s':'');
+  if(lista==='wellhub')return 'Wellhub · '+(HSw()[String(x.id)]?'veio hoje':x.dias==null?'nunca veio treinar':x.dias===0?'treinou hoje':'último treino há '+x.dias+' dia'+(x.dias>1?'s':'')+' ('+dBR(x.ultima)+')');
   if(lista==='renovacao')return (x.dias===0?'Vence hoje':'Vence em '+x.dias+' dia'+(x.dias>1?'s':'')+' ('+dBR(x.fim)+')')+(x.plano?' · '+x.plano:'');
   if(lista==='lead'){var nd=diasDesde(x.dia);return (x.convertido?'✓ Já matriculou · ':'')+'Cadastro '+(nd===0?'hoje':nd===1?'ontem':'há '+nd+' dias')+(x.canal?' · '+x.canal:'')+(x.etapa?' · '+x.etapa:'')+(x.por?' · por '+x.por:'');}
   if(lista==='cancelado')return 'Cancelou em '+dBR(x.dia)+(x.motivo?' · '+x.motivo:'');
@@ -1089,6 +1094,8 @@ function mensagem(lista,x){
     :'Oi '+n+', tudo bem? Aqui é da '+ac+'. Sentimos sua falta por aqui, faz '+x.dias+' dias que você não aparece. Aconteceu alguma coisa? Bora voltar essa semana? Se quiser, a gente monta um treino novo pra você 💪';
   if(lista==='inad')return x.ativo?'Oi '+n+', tudo bem? Aqui é da '+ac+'. Consta uma pendência de '+brl(x.valor)+' no seu plano. Consegue regularizar? Pode ser aqui na recepção ou por Pix. Qualquer dúvida estou à disposição!'
     :'Oi '+n+', tudo bem? Aqui é da '+ac+'. Ficou uma pendência de '+brl(x.valor)+' no seu cadastro. Quer resolver e aproveitar para voltar a treinar? Temos uma condição especial de retorno.';
+  if(lista==='wellhub')return x.dias==null||x.dias>30?'Oi '+n+'! Aqui é da '+ac+'. Vai começar o Desafio Wellhub aqui na academia e você, que tem acesso pelo Wellhub, está convidado(a)! É um ótimo jeito de voltar a treinar. Quer participar? Te explico como funciona 💪'
+    :'Oi '+n+'! Aqui é da '+ac+'. Vai começar o Desafio Wellhub aqui na academia e você, que já treina com a gente pelo Wellhub, está convidado(a)! Quer participar? Te explico como funciona 💪';
   if(lista==='renovacao')return 'Oi '+n+'! Aqui é da '+ac+'. Seu plano vence '+(x.dias===0?'hoje':'dia '+dBR(x.fim))+'. Quer garantir a renovação e continuar treinando sem parar? Responde aqui ou passa na recepção que a gente resolve.';
   if(lista==='lead'){var nl=diasDesde(x.dia);
     if(x.convertido)return 'Oi '+n+'! Aqui é da '+ac+'. Que bom ter você com a gente 🧡 Como foram os primeiros treinos? Se precisar de ajuda com horário ou com o treino, é só me chamar.';
@@ -1137,7 +1144,7 @@ function telaContatos(){
   if(D.hoje&&D.hoje.dia===hojeBR()&&(L==='sumido'||L==='inad'||L==='risco'))h+='<p class="small muted">Quem passou na catraca ou pagou hoje sai daqui sozinho. Última conferência no EVO: '+dataHora(D._hoje)+' (de hora em hora, das 9h às 21h).</p>';
   return h;
 }
-function arrLista(L){var D=S.evoDados||{};if(L==='alerta')return S.evoEventos||[];var k={risco:'risco',aniversario:'aniversariantes',sumido:'sumidos',inad:'inadimplentes',renovacao:'vencendo',lead:'leads',cancelado:'cancelados'}[L];return (D[k]||{}).itens||[];}
+function arrLista(L){var D=S.evoDados||{};if(L==='alerta')return S.evoEventos||[];var k={risco:'risco',aniversario:'aniversariantes',sumido:'sumidos',wellhub:'wellhub',inad:'inadimplentes',renovacao:'vencendo',lead:'leads',cancelado:'cancelados'}[L];return (D[k]||{}).itens||[];}
 function achar(k){var i=k.indexOf(':'),L=k.slice(0,i),id=k.slice(i+1),x=null;
   arrLista(L).forEach(function(y){if(String(y.id)===id)x=y;});return {L:L,x:x};}
 setInterval(function(){if(S.atual&&S.tab==='contatos'&&!document.hidden)carregarContatos();},30000);
