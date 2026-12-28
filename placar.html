@@ -571,7 +571,7 @@ function mergeCfg(d){
   const c=clone(PADRAO);
   if(d){
     if(d.metas)TODOS_TURNOS.forEach(function(t){if(d.metas[t])c.metas[t]=Object.assign({},d.metas[t]);});
-    c.noiteDupla=!!d.noiteDupla;c.atrasoLivre=!!d.atrasoLivre;if(d.noite2Ate)c.noite2Ate=String(d.noite2Ate);
+    c.noiteDupla=!!d.noiteDupla;c.tolerancia=Number(d.tolerancia)||0;if(d.noite2Ate)c.noite2Ate=String(d.noite2Ate);
     if(d.escala&&typeof d.escala==='object'){const e=d.escala;c.escala={ativa:!!e.ativa,desde:String(e.desde||''),fora:!!e.fora,foraDesde:String(e.foraDesde||''),sab:Object.assign({},c.escala.sab,e.sab||{}),dom:Object.assign({},c.escala.dom,e.dom||{}),feriados:Array.isArray(e.feriados)?e.feriados.slice(0,40):[]};}
     if(d.prazos)Object.assign(c.prazos,d.prazos);
     if(d.gerenteNome)c.gerenteNome=String(d.gerenteNome);
@@ -685,6 +685,7 @@ function pctCampo(r,t,k){
   const m=Number(metasDe(t)[k])||0;if(!m)return 1;return Math.min(1,num(v[k])/m);
 }
 function score(r,t){const ks=camposDe(t);if(!ks.length)return 1;let s=0;ks.forEach(function(k){s+=pctCampo(r,t,k);});return s/ks.length;}
+function tolMin(){const n=Number(S&&S.cfg&&S.cfg.tolerancia);return isFinite(n)&&n>0?Math.min(120,n):0;}
 function prazoTurno(s,t){return quando(s,prazoHora(s,t));}
 function prazoGer(s){return quando(addDias(s,1),S.cfg.prazos.gerente);}
 
@@ -695,12 +696,12 @@ function statusTurno(data,t){
   const sc=r?score(r,t):0;
   const prazo=prazoTurno(data,t);
   if(r&&r.enviado){
-    const atrasado=!(S.cfg&&S.cfg.atrasoLivre)&&!!(r.enviadoEm&&new Date(r.enviadoEm)>prazo);
+    const atrasado=!!(r.enviadoEm&&new Date(r.enviadoEm)>new Date(prazo.getTime()+tolMin()*60000));
     let s=sc>=0.9?'ok':sc>=0.6?'parcial':'falhou';
     if(atrasado&&s==='ok')s='parcial';
     return {s:s,sc:sc,r:r,atrasado:atrasado,label:{ok:'Cumpriu',parcial:'Parcial',falhou:'Não cumpriu'}[s]};
   }
-  if(now>prazo)return {s:'naoenviado',sc:sc,r:r||null,label:'Não fechou o turno'};
+  if(now>new Date(prazo.getTime()+tolMin()*60000))return {s:'naoenviado',sc:sc,r:r||null,label:'Não fechou o turno'};
   return {s:'andamento',sc:sc,r:r||null,label:r?'Em andamento':'Não iniciado'};
 }
 function statusConf(data,t){
@@ -885,7 +886,7 @@ async function salvarMetas(){
   const metas={};const esc0=c.escala||PADRAO.escala;
   const TS=(c.noiteDupla?TURNOS_BASE.slice(0,2).concat(NOITE_DUPLA):TURNOS_BASE).map(function(T){return T.k;}).concat(esc0.ativa&&!esc0.fora?['plantao'].concat(Number(esc0.sab.pessoas)>1||Number(esc0.dom.pessoas)>1?['plantao2']:[]):[]);
   TS.map(function(k){return {k:k};}).forEach(function(T){metas[T.k]={};listaCampos(c).forEach(function(k){const n=num(c.metas[T.k]&&c.metas[T.k][k]);if(n>0)metas[T.k][k]=n;});});
-  const body={extras:clone(c.extras||{}),metas:metas,noiteDupla:!!c.noiteDupla,atrasoLivre:!!c.atrasoLivre,noite2Ate:c.noiteDupla?'':(c.noite2Ate||''),escala:{ativa:!!esc0.ativa,desde:esc0.ativa?(esc0.desde||hoje()):'',fora:!!(esc0.ativa&&esc0.fora),foraDesde:esc0.ativa&&esc0.fora?(esc0.foraDesde||hoje().slice(0,8)+'01'):'',sab:Object.assign({},esc0.sab),dom:Object.assign({},esc0.dom),feriados:(esc0.feriados||[]).slice(0,40)},prazos:Object.assign({},c.prazos),gerenteNome:String(c.gerenteNome||'Gerente').trim()||'Gerente',unidade:String(c.unidade||'').trim()||PADRAO.unidade,atualizadoEm:new Date().toISOString()};
+  const body={extras:clone(c.extras||{}),metas:metas,noiteDupla:!!c.noiteDupla,tolerancia:Math.max(0,Math.min(120,Math.round(Number(c.tolerancia)||0))),noite2Ate:c.noiteDupla?'':(c.noite2Ate||''),escala:{ativa:!!esc0.ativa,desde:esc0.ativa?(esc0.desde||hoje()):'',fora:!!(esc0.ativa&&esc0.fora),foraDesde:esc0.ativa&&esc0.fora?(esc0.foraDesde||hoje().slice(0,8)+'01'):'',sab:Object.assign({},esc0.sab),dom:Object.assign({},esc0.dom),feriados:(esc0.feriados||[]).slice(0,40)},prazos:Object.assign({},c.prazos),gerenteNome:String(c.gerenteNome||'Gerente').trim()||'Gerente',unidade:String(c.unidade||'').trim()||PADRAO.unidade,atualizadoEm:new Date().toISOString()};
   try{await writeRetry(function(){return S.db.doc('config/metas').set(body);});S.cfg=mergeCfg(body);aplicarExtras(S.cfg);aplicarTurnos(S.cfg);S.metasDraft=null;toast(S.isOwner?'Metas salvas. Já valem para todos.':'Metas salvas. Já valem para todos, e a mudança ficou registrada para o dono.');carregarHistorico();}
   catch(e){writeErr(e);return;}
   render();
@@ -1122,7 +1123,7 @@ function viewComissao(){
   h+='<section class="panel"><h2 class="h2">Como funciona</h2><ul class="regras">'+
     '<li>Cada turno vale até <b>100 pontos</b>: é o % do dever de casa do turno.</li>'+
     '<li>Turno perfeito, com 100% de todas as metas e fechado no prazo, ganha <b>+'+com.bonus+' pontos</b>.</li>'+
-    (S.cfg.atrasoLivre?'<li>Turno fechado depois do prazo vale inteiro nesta unidade. Turno que não foi fechado vale zero.</li>':'<li>Turno fechado fora do prazo vale metade. Turno que não foi fechado vale zero.</li>')+
+    '<li>Turno fechado fora do prazo vale metade'+(tolMin()?' (tem '+tolMin()+' minutos de tolerância depois do prazo)':'')+'. Turno que não foi fechado vale zero.</li>'+
     '<li>Só entra no pote quem tiver média de pelo menos <b>'+com.gatilho+'%</b> no mês.</li>'+
     '<li>O pote de <b>'+brl(com.pote)+'</b> é dividido pelos pontos de quem entrou. Ninguém passa de <b>'+com.teto+'%</b> ('+brl(com.pote*com.teto/100)+'). O que sobrar fica com a academia.</li>'+
     '<li>O ponto só vale depois que o gerente confere o turno. Até lá, aparece como "aguardando o gerente".</li>'+
@@ -1327,7 +1328,7 @@ function metasHtml(){
       linhaEsc('sab','Sábado')+linhaEsc('dom','Domingo e feriado')+
       '<div style="margin-top:10px"><label class="lbl" for="esc-fer">Feriados da cidade (os nacionais já entram sozinhos)</label><input id="esc-fer" data-esc="feriados" placeholder="Ex.: 14/12, 26/07" value="'+esc((E.feriados||[]).map(function(f){return f.length===5?f.slice(3)+'/'+f.slice(0,2):f.slice(8)+'/'+f.slice(5,7)+'/'+f.slice(0,4);}).join(', '))+'"><p class="muted small" style="margin:6px 0 0">Escreva dia/mês, separados por vírgula. Feriados nacionais: 1/1, Sexta-feira Santa, 21/4, 1/5, 7/9, 12/10, 2/11, 15/11, 20/11 e 25/12. As metas do plantão ficam na coluna Plantão da tabela acima.</p></div>':'');
   let h='<details class="panel fold" data-keep="metas"'+(S.open.metas?' open':'')+'><summary><span class="h2">Metas e prazos</span><span class="muted small">Dever de casa de cada turno</span></summary>'+
-    '<label class="dupla"><input type="checkbox" data-atraso="1"'+(c.atrasoLivre?' checked':'')+'> <span><b>Turno fechado depois do prazo vale inteiro.</b> Sem esta opção, turno fechado fora do prazo vale metade dos pontos. O prazo continua aparecendo para a equipe.</span></label>'+
+    '<div class="dupla" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><label for="m-tol"><b>Tolerância para fechar o turno</b></label><input type="number" min="0" max="120" step="5" id="m-tol" data-tol="1" value="'+(Number(c.tolerancia)||0)+'" style="width:90px"> <span class="muted small">minutos depois do prazo ainda contam como no prazo. Depois disso, o turno vale metade.</span></div>'+
     '<label class="dupla"><input type="checkbox" data-dupla="1"'+(c.noiteDupla?' checked':'')+'> <span><b>2 recepcionistas à noite</b> (Noite 1 e Noite 2). Cada uma tem o próprio turno, metas e pontos, e entram na comissão do mesmo jeito. Divida as funções da noite entre as duas colunas.</span></label>'+
     '<div class="tablewrap"><table class="mt-table"><thead><tr><th scope="col">Atividade</th>'+TT.map(function(T){return '<th scope="col">'+T.nome+'<br><span class="muted">'+T.horario+'</span></th>';}).join('')+'</tr></thead><tbody>';
   listaCampos(c).forEach(function(kk){
@@ -1518,7 +1519,7 @@ view.addEventListener('change',function(e){
     else if(p[0]==='feriados'){d.escala.feriados=String(el.value||'').split(/[,;\s]+/).map(function(x){const m=x.match(/^(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?$/);if(!m)return '';const dd=m[1].padStart(2,'0'),mm=m[2].padStart(2,'0');return m[3]?m[3]+'-'+mm+'-'+dd:mm+'-'+dd;}).filter(Boolean);return;}
     else{d.escala[p[0]][p[1]]=p[1]==='abre'?el.checked:p[1]==='pessoas'?Number(el.value):el.value;if(p[1]!=='abre'&&p[1]!=='pessoas')return;}
     render();return;}
-  if(el.dataset&&el.dataset.atraso){if(!S.metasDraft)S.metasDraft=clone(S.cfg);S.metasDraft.atrasoLivre=el.checked;S.open.metas=true;render();return;}
+  if(el.dataset&&el.dataset.tol){if(!S.metasDraft)S.metasDraft=clone(S.cfg);S.metasDraft.tolerancia=Math.max(0,Math.min(120,Number(el.value)||0));S.open.metas=true;return;}
   if(el.dataset&&el.dataset.dupla){if(!S.metasDraft)S.metasDraft=clone(S.cfg);S.metasDraft.noiteDupla=el.checked;S.metasDraft.noite2Ate=el.checked?'':(S.cfg.noiteDupla?addDias(hoje().slice(0,8)+'01',-1):(S.cfg.noite2Ate||''));S.open.metas=true;
     if(el.checked){const m=S.metasDraft.metas;if(!m.noite2||!Object.keys(m.noite2).length)m.noite2=clone(PADRAO.metas.noite2);if(!S.metasDraft.prazos.noite2)S.metasDraft.prazos.noite2=S.metasDraft.prazos.noite||'23:00';}
     render();return;}
