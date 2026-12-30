@@ -697,14 +697,19 @@ async function gravarAbonos(lista){await writeRetry(function(){return S.db.doc('
 function podeAbonar(){return (S.isOwner||papel()==='gerente')&&!S.readOnly&&S.dbState==='on';}
 async function abonar(){
   const f=S.abForm||{};const D=f.data||hoje(),t=f.turno||turnoAgora(),motivo=String(f.motivo||'WhatsApp bloqueado').trim()||'WhatsApp bloqueado';
-  if(abonoAberto()){toast('Já tem um abono aberto. Marque "voltou ao normal" antes de abrir outro.');return;}
-  const lista=(S.abonos||[]).slice();lista.push({id:String(Date.now()),ini:chaveT(D,t),iniData:D,iniTurno:t,fim:null,motivo:motivo,por:S.meId||'',porNome:S.meName||'',em:new Date().toISOString()});
-  try{await gravarAbonos(lista);S.abForm=null;toast('Abonado a partir de '+fmtData(D)+' · '+TN[t]+'. Quando normalizar, toque em "voltou ao normal".');}catch(e){writeErr(e);}
+  if(f.aberto&&abonoAberto()){toast('Já tem um bloqueio em aberto. Marque o último turno dele antes de abrir outro.');return;}
+  const aberto=!!f.aberto,Df=f.fimData||D,tf=f.fimTurno||t;
+  if(!aberto&&chaveT(Df,tf)<chaveT(D,t)){toast('O último turno bloqueado tem que ser depois do começo.');return;}
+  const novo={id:String(Date.now()),ini:chaveT(D,t),iniData:D,iniTurno:t,fim:null,motivo:motivo,por:S.meId||'',porNome:S.meName||'',em:new Date().toISOString()};
+  if(!aberto)Object.assign(novo,{fim:chaveT(Df,tf),fimData:Df,fimTurno:tf,fechadoPor:S.meName||'',fechadoEm:new Date().toISOString()});
+  const lista=(S.abonos||[]).slice();lista.push(novo);
+  try{await gravarAbonos(lista);S.abForm=null;toast(aberto?'Abonado a partir de '+fmtData(D)+' · '+TN[t]+'. Quando normalizar, marque o último turno bloqueado.':'Abonado de '+fmtData(D)+' '+TN[t]+' até '+fmtData(Df)+' '+TN[tf]+'.');}catch(e){writeErr(e);}
 }
 async function fecharAbono(){
-  const a=abonoAberto();if(!a)return;const D=hoje(),t=turnoAgora();
+  const a=abonoAberto();if(!a)return;const g=S.abFim||{};const D=g.data||hoje(),t=g.turno||turnoAgora();
+  if(chaveT(D,t)<a.ini){toast('O último turno bloqueado tem que ser depois do começo ('+fmtData(a.iniData)+' '+TN[a.iniTurno]+').');return;}
   const lista=(S.abonos||[]).map(function(x){return x.id===a.id?Object.assign({},x,{fim:chaveT(D,t),fimData:D,fimTurno:t,fechadoPor:S.meName||'',fechadoEm:new Date().toISOString()}):x;});
-  try{await gravarAbonos(lista);toast('Pronto. O abono vale até o turno de agora ('+TN[t]+' de '+fmtData(D)+').');}catch(e){writeErr(e);}
+  try{await gravarAbonos(lista);S.abFim=null;toast('Pronto. O abono vale até '+TN[t]+' de '+fmtData(D)+'.');}catch(e){writeErr(e);}
 }
 async function removerAbono(id){
   const lista=(S.abonos||[]).map(function(x){return x.id===id?Object.assign({},x,{removido:true,removidoPor:S.meName||'',removidoEm:new Date().toISOString()}):x;});
@@ -714,13 +719,21 @@ function abonosHtml(){
   const ab=abonoAberto(),pode=podeAbonar();
   const mes=hoje().slice(0,7),lista=(S.abonos||[]).filter(function(a){return !a.removido&&(String(a.iniData).slice(0,7)===mes||!a.fim||String(a.fimData||'').slice(0,7)===mes);});
   let h='<section class="panel"><div class="h2" style="margin-bottom:6px">Abonos (WhatsApp bloqueado)</div>';
-  if(ab)h+='<div class="banner warn"><b>'+esc(ab.motivo)+' desde '+dsem(ab.iniData)+' '+fmtData(ab.iniData)+' · '+TN[ab.iniTurno]+'.</b> Os turnos a partir daí não contam na média nem na comissão.'+(pode?'<div class="row" style="margin-top:8px"><button class="btn primary" data-act="ab-fim">Voltou ao normal</button></div>':'')+'</div>';
-  else if(pode){const f=S.abForm||{};const Df=f.data||hoje();
-    h+='<p class="muted small" style="margin:0 0 8px">Se o WhatsApp da recepção bloquear, marque o turno em que começou. Daquele turno em diante ninguém perde ponto, até você marcar que voltou ao normal.</p>'+
+  function selTurno(id,attr,Dx,sel){return '<select id="'+id+'" '+attr+'>'+TURNOS_BASE.concat(NOITE_DUPLA.slice(1)).filter(function(T){return turnosDia(Dx).some(function(x){return x.k===T.k;});}).map(function(T){return '<option value="'+T.k+'"'+(sel===T.k?' selected':'')+'>'+TN[T.k]+'</option>';}).join('')+'</select>';}
+  if(ab){const g=S.abFim||{};const Dg=g.data||hoje();
+    h+='<div class="banner warn"><b>'+esc(ab.motivo)+' desde '+dsem(ab.iniData)+' '+fmtData(ab.iniData)+' · '+TN[ab.iniTurno]+'.</b> Os turnos a partir daí não contam na média nem na comissão.'+
+      (pode?'<div class="row" style="margin-top:8px;flex-wrap:wrap;gap:8px;align-items:end"><div><label class="lbl" for="abf-data">Último dia bloqueado</label><input type="date" id="abf-data" data-abf="data" value="'+Dg+'" min="'+ab.iniData+'" max="'+hoje()+'"></div>'+
+        '<div><label class="lbl" for="abf-turno">Último turno bloqueado</label>'+selTurno('abf-turno','data-abf="turno"',Dg,g.turno||turnoAgora())+'</div>'+
+        '<button class="btn primary" data-act="ab-fim">Voltou ao normal depois deste turno</button></div>':'')+'</div>';}
+  if(pode){const f=S.abForm||{};const Df=f.data||hoje();
+    h+=(ab?'':'<p class="muted small" style="margin:0 0 8px">Marque o primeiro e o último turno em que o WhatsApp ficou bloqueado. Só esses turnos ficam abonados. Se ainda estiver bloqueado, marque "ainda está bloqueado" e feche depois.</p>')+
       '<div class="row" style="flex-wrap:wrap;gap:8px;align-items:end"><div><label class="lbl" for="ab-data">Começou em</label><input type="date" id="ab-data" data-ab="data" value="'+Df+'" max="'+hoje()+'"></div>'+
       '<div><label class="lbl" for="ab-turno">Turno</label><select id="ab-turno" data-ab="turno">'+TURNOS_BASE.concat(NOITE_DUPLA.slice(1)).filter(function(T){return turnosDia(Df).some(function(x){return x.k===T.k;});}).map(function(T){return '<option value="'+T.k+'"'+((f.turno||turnoAgora())===T.k?' selected':'')+'>'+TN[T.k]+'</option>';}).join('')+'</select></div>'+
-      '<div style="flex:1;min-width:180px"><label class="lbl" for="ab-mot">Motivo</label><input id="ab-mot" data-ab="motivo" value="'+esc(f.motivo||'WhatsApp bloqueado')+'"></div>'+
-      '<button class="btn" data-act="ab-ini">Abonar deste turno em diante</button></div>';}
+      '<div><label class="lbl" for="abfi-data">Até (último dia)</label><input type="date" id="abfi-data" data-ab="fimData" value="'+(f.fimData||Df)+'" min="'+Df+'" max="'+hoje()+'"'+(f.aberto?' disabled':'')+'></div>'+
+      '<div><label class="lbl" for="abfi-turno">Último turno</label>'+selTurno('abfi-turno','data-ab="fimTurno"'+(f.aberto?' disabled':''),f.fimData||Df,f.fimTurno||f.turno||turnoAgora())+'</div>'+
+      '<div style="flex:1;min-width:180px"><label class="lbl" for="ab-mot">Motivo</label><input id="ab-mot" data-ab="motivo" value="'+esc(f.motivo||'WhatsApp bloqueado')+'"></div></div>'+
+      '<div class="row" style="margin-top:8px;gap:12px;flex-wrap:wrap;align-items:center"><label class="small"><input type="checkbox" data-ab="aberto"'+(f.aberto?' checked':'')+(ab?' disabled':'')+'> Ainda está bloqueado (sem data para terminar)</label>'+
+      '<button class="btn" data-act="ab-ini">Abonar esses turnos</button></div>';}
   if(lista.length)h+='<ul class="small" style="margin:10px 0 0;padding-left:18px">'+lista.map(function(a){return '<li>'+esc(a.motivo)+': '+fmtData(a.iniData)+' '+TN[a.iniTurno]+(a.fim?' até '+fmtData(a.fimData)+' '+TN[a.fimTurno]:' até agora')+' <span class="muted">· por '+esc(a.porNome||'—')+'</span>'+(pode?' <button class="btn ghost sm" data-act="ab-rem" data-id="'+esc(a.id)+'">Remover</button>':'')+'</li>';}).join('')+'</ul>';
   else if(!ab&&!pode)h+='<p class="muted small" style="margin:0">Nenhum abono neste mês.</p>';
   return h+'</section>';
@@ -1559,7 +1572,10 @@ view.addEventListener('change',function(e){
     else if(p[0]==='feriados'){d.escala.feriados=String(el.value||'').split(/[,;\s]+/).map(function(x){const m=x.match(/^(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?$/);if(!m)return '';const dd=m[1].padStart(2,'0'),mm=m[2].padStart(2,'0');return m[3]?m[3]+'-'+mm+'-'+dd:mm+'-'+dd;}).filter(Boolean);return;}
     else{d.escala[p[0]][p[1]]=p[1]==='abre'?el.checked:p[1]==='pessoas'?Number(el.value):el.value;if(p[1]!=='abre'&&p[1]!=='pessoas')return;}
     render();return;}
-  if(el.dataset&&el.dataset.ab){S.abForm=S.abForm||{};S.abForm[el.dataset.ab]=el.value;if(el.dataset.ab==='data')render();return;}
+  if(el.dataset&&el.dataset.ab){S.abForm=S.abForm||{};S.abForm[el.dataset.ab]=el.type==='checkbox'?el.checked:el.value;
+    if(el.dataset.ab==='data'&&(!S.abForm.fimData||S.abForm.fimData<el.value))S.abForm.fimData=el.value;
+    if(['data','fimData','aberto'].indexOf(el.dataset.ab)>=0)render();return;}
+  if(el.dataset&&el.dataset.abf){S.abFim=S.abFim||{};S.abFim[el.dataset.abf]=el.value;if(el.dataset.abf==='data')render();return;}
   if(el.dataset&&el.dataset.tol){if(!S.metasDraft)S.metasDraft=clone(S.cfg);S.metasDraft.tolerancia=Math.max(0,Math.min(120,Number(el.value)||0));S.open.metas=true;return;}
   if(el.dataset&&el.dataset.dupla){if(!S.metasDraft)S.metasDraft=clone(S.cfg);S.metasDraft.noiteDupla=el.checked;S.metasDraft.noite2Ate=el.checked?'':(S.cfg.noiteDupla?addDias(hoje().slice(0,8)+'01',-1):(S.cfg.noite2Ate||''));S.open.metas=true;
     if(el.checked){const m=S.metasDraft.metas;if(!m.noite2||!Object.keys(m.noite2).length)m.noite2=clone(PADRAO.metas.noite2);if(!S.metasDraft.prazos.noite2)S.metasDraft.prazos.noite2=S.metasDraft.prazos.noite||'23:00';}
